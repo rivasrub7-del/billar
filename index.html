@@ -1,0 +1,593 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <title>Billar Canicas - Sonidos Sintetizados (Grupo de Pichus)</title>
+    <style>
+        body {
+            margin: 0;
+            background: #050508;
+            color: #00ff66;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            overflow: hidden;
+            touch-action: none;
+        }
+        .canvas-container {
+            position: relative;
+            box-shadow: 0 20px 50px rgba(0, 0, 0, 0.95), inset 0 0 15px rgba(0,0,0,0.8);
+            border-radius: 14px;
+            overflow: hidden;
+        }
+        canvas {
+            display: block;
+            background: #0f1c16;
+        }
+        .ui {
+            margin-top: 10px;
+            font-size: 14px;
+            font-weight: bold;
+            text-align: center;
+            letter-spacing: 0.5px;
+            min-height: 20px;
+        }
+        .score-board {
+            margin-bottom: 6px;
+            font-size: 13px;
+            color: #d1d5db;
+            text-align: center;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="score-board">
+        Tus Números: <span id="p1-nums" style="color: #00ff66; font-weight: bold;">3 restantes</span> | 
+        CPU Números: <span id="cpu-nums" style="color: #ff3366; font-weight: bold;">3 restantes</span><br>
+        <b>Objetivo Final:</b> <span id="p1-obj" style="color: #00ff66;">¡Mete tus 3 y emboca la bola negra de la CPU!</span>
+    </div>
+
+    <div class="canvas-container">
+        <canvas id="poolCanvas" width="940" height="470"></canvas>
+    </div>
+    
+    <div class="ui">
+        <span id="msg">Haz clic en la mesa para activar el audio e iniciar...</span>
+    </div>
+
+<script>
+// --- MOTOR DE AUDIO SINTETIZADO (Sin archivos externos) ---
+let audioCtx = null;
+let musicInterval = null;
+let musicStarted = false;
+
+function initAudio() {
+    if (!audioCtx) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    }
+    if (audioCtx.state === 'suspended') {
+        audioCtx.resume();
+    }
+    if (!musicStarted) {
+        startBackgroundMusic();
+        musicStarted = true;
+    }
+}
+
+// 1. Sonido de impacto entre bolas
+function playHitSound(volume = 0.5) {
+    if (!audioCtx) return;
+    try {
+        let osc = audioCtx.createOscillator();
+        let gain = audioCtx.createGain();
+        
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(300 + Math.random() * 150, audioCtx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(40, audioCtx.currentTime + 0.08);
+        
+        gain.gain.setValueAtTime(volume * 0.6, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.08);
+        
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        
+        osc.start();
+        osc.stop(audioCtx.currentTime + 0.08);
+    } catch(e) {}
+}
+
+// 2. Sonido de caída en buchaca (hueco)
+function playPocketSound() {
+    if (!audioCtx) return;
+    try {
+        let osc = audioCtx.createOscillator();
+        let gain = audioCtx.createGain();
+        
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(180, audioCtx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(50, audioCtx.currentTime + 0.25);
+        
+        gain.gain.setValueAtTime(0.8, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.25);
+        
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        
+        osc.start();
+        osc.stop(audioCtx.currentTime + 0.25);
+    } catch(e) {}
+}
+
+// 3. Música de fondo estilo Lo-Fi / Arcade suave
+function startBackgroundMusic() {
+    // Progresión de acordes simple y relajante (frecuencias en Hz)
+    const chordNotes = [
+        [261.63, 329.63, 392.00], // C major
+        [220.00, 261.63, 329.63], // Am
+        [174.61, 220.00, 261.63], // F major
+        [196.00, 246.94, 293.66]  // G major
+    ];
+    let step = 0;
+
+    musicInterval = setInterval(() => {
+        if (!audioCtx || audioCtx.state !== 'running') return;
+        let notes = chordNotes[step % chordNotes.length];
+        step++;
+
+        notes.forEach((freq, idx) => {
+            try {
+                let osc = audioCtx.createOscillator();
+                let gain = audioCtx.createGain();
+                
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(freq, audioCtx.currentTime + idx * 0.05);
+                
+                gain.gain.setValueAtTime(0.02, audioCtx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 1.2);
+                
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+                
+                osc.start(audioCtx.currentTime + idx * 0.05);
+                osc.stop(audioCtx.currentTime + 1.2);
+            } catch(e) {}
+        });
+    }, 2000);
+}
+
+
+// --- CONFIGURACIÓN DEL JUEGO ---
+const canvas = document.getElementById('poolCanvas');
+const ctx = canvas.getContext('2d');
+
+const table = { x: 50, y: 50, w: 840, h: 370 };
+
+const pockets = [
+    { x: 56, y: 56, r: 26 },
+    { x: 470, y: 44, r: 22 },
+    { x: 884, y: 56, r: 26 },
+    { x: 56, y: 414, r: 26 },
+    { x: 470, y: 426, r: 22 },
+    { x: 884, y: 414, r: 26 }
+];
+
+let balls = [];
+let playerCue, cpuCue;
+
+let gameState = 'PLAYER_AIMING'; 
+let currentTurn = 'PLAYER'; 
+let aiming = false;
+let aimTarget = { x: 0, y: 0 };
+
+let playerPhase = 'NUMBERS'; 
+let cpuPhase = 'NUMBERS';
+let playerRemainingNums = [1, 2, 3];
+let cpuRemainingNums = [4, 5, 6];
+
+let bannerText = "TURNO 1: PLAYER";
+let bannerAlpha = 1.5;
+
+function showTurnBanner(text) {
+    bannerText = text;
+    bannerAlpha = 1.8;
+}
+
+class Ball {
+    constructor(x, y, color, number, type) {
+        this.x = x; this.y = y;
+        this.vx = 0; this.vy = 0;
+        this.r = 16.5; 
+        this.color = color; this.number = number; this.type = type; 
+        this.pocketed = false;
+        this.sinking = false; this.sinkProgress = 0; this.targetPocket = null;
+        this.rotAngle = Math.random() * Math.PI * 2;
+    }
+
+    update() {
+        if (this.pocketed) return;
+
+        if (this.sinking && this.targetPocket) {
+            this.sinkProgress += 0.04; 
+            let p = this.targetPocket;
+            this.x += (p.x - this.x) * 0.15;
+            this.y += (p.y - this.y) * 0.15;
+            this.rotAngle += 0.25;
+            if (this.sinkProgress >= 1) {
+                this.pocketed = true; this.sinking = false;
+                handlePocketEvent(this);
+            }
+            return;
+        }
+
+        this.x += this.vx; this.y += this.vy;
+        let speed = Math.hypot(this.vx, this.vy);
+        if (speed > 0.1) this.rotAngle += speed * 0.1;
+
+        this.vx *= 0.985; this.vy *= 0.985;
+        if (Math.abs(this.vx) < 0.15) this.vx = 0;
+        if (Math.abs(this.vy) < 0.15) this.vy = 0;
+
+        if (this.x - this.r < table.x) { this.x = table.x + this.r; this.vx *= -0.85; playHitSound(0.2); }
+        if (this.x + this.r > table.x + table.w) { this.x = table.x + table.w - this.r; this.vx *= -0.85; playHitSound(0.2); }
+        if (this.y - this.r < table.y) { this.y = table.y + this.r; this.vy *= -0.85; playHitSound(0.2); }
+        if (this.y + this.r > table.y + table.h) { this.y = table.y + table.h - this.r; this.vy *= -0.85; playHitSound(0.2); }
+
+        pockets.forEach(p => {
+            let dist = Math.hypot(this.x - p.x, this.y - p.y);
+            if (dist < p.r * 0.85 && !this.sinking) {
+                this.sinking = true; this.targetPocket = p;
+                this.vx = 0; this.vy = 0;
+                playPocketSound(); // Sonido al caer en buchaca
+            }
+        });
+    }
+
+    draw() {
+        if (this.pocketed) return;
+        let currentScale = 1; let alpha = 1;
+        if (this.sinking) {
+            currentScale = Math.max(1 - this.sinkProgress, 0.05);
+            alpha = Math.max(1 - this.sinkProgress * 1.2, 0);
+        }
+        ctx.save(); ctx.globalAlpha = alpha;
+        if (!this.sinking) {
+            ctx.save();
+            ctx.beginPath(); ctx.ellipse(this.x + 4, this.y + 7, this.r * 0.85, this.r * 0.45, 0, 0, Math.PI * 2);
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.6)'; ctx.filter = 'blur(4px)'; ctx.fill();
+            ctx.restore();
+        }
+        ctx.save(); ctx.translate(this.x, this.y); ctx.scale(currentScale, currentScale);
+        ctx.beginPath(); ctx.arc(0, 0, this.r, 0, Math.PI * 2);
+        let baseColor = (this.type === 'PLAYER_CUE' || this.type === 'CPU_CUE') ? '#111318' : this.color;
+        ctx.fillStyle = baseColor; ctx.fill();
+        let edgeGrad = ctx.createRadialGradient(0, 0, this.r * 0.4, 0, 0, this.r);
+        edgeGrad.addColorStop(0, 'rgba(0, 0, 0, 0)'); edgeGrad.addColorStop(0.7, 'rgba(0, 0, 0, 0.25)'); edgeGrad.addColorStop(1, 'rgba(0, 0, 0, 0.75)');
+        ctx.beginPath(); ctx.arc(0, 0, this.r, 0, Math.PI * 2); ctx.fillStyle = edgeGrad; ctx.fill();
+        ctx.save(); ctx.rotate(this.rotAngle);
+        if (this.type === 'PLAYER_CUE') {
+            ctx.fillStyle = '#00ff66'; ctx.beginPath(); ctx.arc(5, 0, 4.5, 0, Math.PI * 2); ctx.fill();
+            ctx.fillStyle = '#00ff66'; ctx.font = 'bold 7.5px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText("TÚ", -4, 0);
+        } else if (this.type === 'CPU_CUE') {
+            ctx.fillStyle = '#ff3366'; ctx.beginPath(); ctx.arc(5, 0, 4.5, 0, Math.PI * 2); ctx.fill();
+            ctx.fillStyle = '#ff3366'; ctx.font = 'bold 7px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText("CPU", -4, 0);
+        } else if (this.number > 0) {
+            ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(4, 0, 7.5, 0, Math.PI * 2); ctx.fill();
+            ctx.strokeStyle = '#9ca3af'; ctx.lineWidth = 0.5; ctx.stroke();
+            ctx.fillStyle = '#111827'; ctx.font = 'bold 9.5px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(this.number, 4, 0);
+        }
+        ctx.restore();
+        let specular = ctx.createRadialGradient(-5, -5, 1, -4, -4, 12);
+        specular.addColorStop(0, 'rgba(255, 255, 255, 0.75)'); specular.addColorStop(0.5, 'rgba(255, 255, 255, 0.2)'); specular.addColorStop(1, 'rgba(255, 255, 255, 0)');
+        ctx.beginPath(); ctx.arc(0, 0, this.r, 0, Math.PI * 2); ctx.fillStyle = specular; ctx.fill();
+        ctx.restore(); ctx.restore();
+    }
+}
+
+function initBalls() {
+    balls = [];
+    playerCue = new Ball(200, 235, '#111318', 0, 'PLAYER_CUE');
+    cpuCue = new Ball(200, 160, '#111318', 0, 'CPU_CUE');
+    balls.push(playerCue, cpuCue);
+    let startX = 640; let startY = 235; let r = 16.5;
+    let colors = ['#00bfa5', '#1e40af', '#6d28d9', '#be185d', '#c2410c', '#b45309'];
+    let count = 1;
+    for (let col = 0; col < 3; col++) {
+        for (let row = 0; row <= col; row++) {
+            let x = startX + (col * r * 1.8); let y = startY + (row * r * 2.1) - (col * r * 1.05);
+            let color = colors[count - 1]; balls.push(new Ball(x, y, color, count, 'NUMBER')); count++;
+        }
+    }
+    currentTurn = 'PLAYER';
+    gameState = 'PLAYER_AIMING';
+    showTurnBanner("TURNO 1: PLAYER");
+    document.getElementById('msg').innerText = "¡Tu turno! Arrastra en la mesa para tirar";
+    document.getElementById('msg').style.color = "#00ff66";
+}
+
+function handlePocketEvent(ball) {
+    if (ball.type === 'NUMBER') {
+        if ([1, 2, 3].includes(ball.number)) {
+            playerRemainingNums = playerRemainingNums.filter(n => n !== ball.number);
+            document.getElementById('p1-nums').innerText = playerRemainingNums.length + " restantes";
+            if (playerRemainingNums.length === 0) {
+                playerPhase = 'FINAL';
+                document.getElementById('p1-obj').innerText = "¡Tus 3 listas! Ve por la negra de la CPU.";
+                document.getElementById('p1-obj').style.color = "#ff3366";
+            }
+        } else if ([4, 5, 6].includes(ball.number)) {
+            cpuRemainingNums = cpuRemainingNums.filter(n => n !== ball.number);
+            document.getElementById('cpu-nums').innerText = cpuRemainingNums.length + " restantes";
+            if (cpuRemainingNums.length === 0) cpuPhase = 'FINAL';
+        }
+    } else if (ball.type === 'PLAYER_CUE') {
+        if (cpuPhase === 'FINAL') { 
+            gameState = 'GAME_OVER'; 
+            document.getElementById('msg').innerText = "¡DERROTA! La CPU metió tu bola."; 
+            document.getElementById('msg').style.color = "#ff3366"; 
+            return; 
+        }
+        setTimeout(() => { ball.x = 200; ball.y = 235; ball.vx = 0; ball.vy = 0; ball.pocketed = false; ball.sinking = false; ball.sinkProgress = 0; }, 400);
+    } else if (ball.type === 'CPU_CUE') {
+        if (playerPhase === 'FINAL') { 
+            gameState = 'GAME_OVER'; 
+            document.getElementById('msg').innerText = "¡VICTORIA! Metiste la bola de la CPU."; 
+            document.getElementById('msg').style.color = "#00ff66"; 
+            return; 
+        }
+        setTimeout(() => { ball.x = 200; ball.y = 160; ball.vx = 0; ball.vy = 0; ball.pocketed = false; ball.sinking = false; ball.sinkProgress = 0; }, 400);
+    }
+}
+
+function checkCollisions() {
+    for (let i = 0; i < balls.length; i++) {
+        for (let j = i + 1; j < balls.length; j++) {
+            let b1 = balls[i]; let b2 = balls[j];
+            if (b1.pocketed || b2.pocketed || b1.sinking || b2.sinking) continue;
+            let dx = b2.x - b1.x; let dy = b2.y - b1.y;
+            let dist = Math.hypot(dx, dy); let minDist = b1.r + b2.r;
+            if (dist < minDist) {
+                let overlap = minDist - dist; let nx = dx / dist; let ny = dy / dist;
+                b1.x -= nx * overlap * 0.5; b1.y -= ny * overlap * 0.5;
+                b2.x += nx * overlap * 0.5; b2.y += ny * overlap * 0.5;
+                let kx = b1.vx - b2.vx; let ky = b1.vy - b2.vy;
+                let p = 2 * (nx * kx + ny * ky) / 2;
+                b1.vx -= p * nx * 0.95; b1.vy -= p * ny * 0.95;
+                b2.vx += p * nx * 0.95; b2.vy += p * ny * 0.95;
+                
+                // Reproducir sonido de impacto según la velocidad relativa
+                let impactSpeed = Math.hypot(kx, ky);
+                if (impactSpeed > 0.5) {
+                    playHitSound(Math.min(impactSpeed / 15, 1.0));
+                }
+            }
+        }
+    }
+}
+
+function startAim(x, y) {
+    initAudio(); // Activa audio al primer toque
+    if (gameState !== 'PLAYER_AIMING') return;
+    aiming = true;
+    aimTarget = { x, y };
+}
+
+function moveAim(x, y) {
+    if (!aiming || gameState !== 'PLAYER_AIMING') return;
+    aimTarget = { x, y };
+}
+
+function endAim() {
+    if (!aiming || gameState !== 'PLAYER_AIMING') return;
+    aiming = false;
+
+    let dx = playerCue.x - aimTarget.x;
+    let dy = playerCue.y - aimTarget.y;
+    let dist = Math.hypot(dx, dy);
+
+    if (dist > 3) {
+        let power = Math.min(dist * 0.95, 38);
+        let angle = Math.atan2(dy, dx);
+        
+        playerCue.vx = Math.cos(angle) * power;
+        playerCue.vy = Math.sin(angle) * power;
+
+        gameState = 'BALLS_MOVING';
+        currentTurn = 'PLAYER';
+        document.getElementById('msg').innerText = "¡Tiraste! Esperando que paren las bolas...";
+        playHitSound(0.8); // Sonido del golpe inicial de la bola blanca
+    }
+}
+
+canvas.addEventListener('mousedown', e => { let r = canvas.getBoundingClientRect(); startAim(e.clientX - r.left, e.clientY - r.top); });
+canvas.addEventListener('mousemove', e => { let r = canvas.getBoundingClientRect(); moveAim(e.clientX - r.left, e.clientY - r.top); });
+canvas.addEventListener('mouseup', endAim);
+
+canvas.addEventListener('touchstart', e => { let r = canvas.getBoundingClientRect(); let t = e.touches[0]; startAim(t.clientX - r.left, t.clientY - r.top); e.preventDefault(); });
+canvas.addEventListener('touchmove', e => { let r = canvas.getBoundingClientRect(); let t = e.touches[0]; moveAim(t.clientX - r.left, t.clientY - r.top); e.preventDefault(); });
+canvas.addEventListener('touchend', e => { endAim(); e.preventDefault(); });
+
+function triggerCpuTurn() {
+    if (gameState === 'GAME_OVER') return;
+    gameState = 'CPU_THINKING';
+    currentTurn = 'CPU';
+    showTurnBanner("TURNO CPU");
+
+    setTimeout(() => {
+        if (gameState === 'GAME_OVER') return;
+        
+        let cue = cpuCue;
+        let targets = [];
+        if (cpuPhase === 'NUMBERS') {
+            targets = balls.filter(b => !b.pocketed && !b.sinking && [4, 5, 6].includes(b.number));
+        }
+        if (targets.length === 0 || cpuPhase === 'FINAL') {
+            targets = [playerCue].filter(b => !b.pocketed && !b.sinking);
+        }
+
+        if (targets.length > 0) {
+            let target = targets[Math.floor(Math.random() * targets.length)];
+            let dx = target.x - cue.x;
+            let dy = target.y - cue.y;
+            let angle = Math.atan2(dy, dx);
+            
+            let power = 15 + Math.random() * 8;
+            cue.vx = Math.cos(angle) * power;
+            cue.vy = Math.sin(angle) * power;
+
+            gameState = 'BALLS_MOVING';
+            document.getElementById('msg').innerText = "La CPU está tirando...";
+            playHitSound(0.8);
+        }
+    }, 1200);
+}
+
+function updateGame() {
+    balls.forEach(b => b.update());
+    checkCollisions();
+
+    if (gameState === 'BALLS_MOVING') {
+        let moving = balls.some(b => (b.vx !== 0 || b.vy !== 0) || b.sinking);
+        if (!moving && gameState !== 'GAME_OVER') {
+            if (currentTurn === 'PLAYER') {
+                triggerCpuTurn();
+            } else {
+                currentTurn = 'PLAYER';
+                gameState = 'PLAYER_AIMING';
+                showTurnBanner("TURNO 1: PLAYER");
+                document.getElementById('msg').innerText = playerPhase === 'NUMBERS' ? "¡Tu turno! Arrastra para tirar" : "¡Fase final! Ve por la bola negra de la CPU";
+                document.getElementById('msg').style.color = "#00ff66";
+            }
+        }
+    }
+}
+
+function drawTable() {
+    ctx.fillStyle = '#18120c';
+    ctx.fillRect(15, 15, 910, 440);
+
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = '#2d231b';
+    ctx.strokeRect(15, 15, 910, 440);
+    
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = '#4a3b2d';
+    ctx.strokeRect(17, 17, 906, 436);
+
+    ctx.fillStyle = '#143622';
+    ctx.fillRect(table.x - 15, table.y - 15, table.w + 30, table.h + 30);
+
+    ctx.fillStyle = '#102d1e';
+    ctx.fillRect(table.x, table.y, table.w, table.h);
+
+    let innerShadow = ctx.createRadialGradient(
+        table.x + table.w / 2, table.y + table.h / 2, table.w * 0.2, 
+        table.x + table.w / 2, table.y + table.h / 2, table.w * 0.6
+    );
+    innerShadow.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    innerShadow.addColorStop(1, 'rgba(0, 0, 0, 0.45)');
+    ctx.fillStyle = innerShadow;
+    ctx.fillRect(table.x, table.y, table.w, table.h);
+
+    // Texto en la mesa para el Grupo de Pichus
+    ctx.save();
+    ctx.font = '900 32px "Segoe UI", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.04)';
+    ctx.fillText("GRUPO DE PICHUS", table.x + table.w / 2, table.y + table.h / 2);
+    ctx.restore();
+
+    pockets.forEach(p => {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r + 5, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.9)';
+        ctx.fill();
+
+        let rimGrad = ctx.createRadialGradient(p.x - 3, p.y - 3, p.r * 0.5, p.x, p.y, p.r + 2);
+        rimGrad.addColorStop(0, 'rgba(60, 90, 75, 0.8)');
+        rimGrad.addColorStop(0.6, 'rgba(15, 25, 20, 0.95)');
+        rimGrad.addColorStop(1, 'rgba(0, 0, 0, 1)');
+        
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r + 2, 0, Math.PI * 2);
+        ctx.fillStyle = rimGrad;
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.arc(p.x - 1.5, p.y - 1.5, p.r, 0, Math.PI * 2);
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r - 3, 0, Math.PI * 2);
+        ctx.fillStyle = '#010302';
+        ctx.fill();
+    });
+}
+
+function drawTurnBanner3D() {
+    if (bannerAlpha > 0) {
+        bannerAlpha -= 0.012; 
+        if (bannerAlpha < 0) bannerAlpha = 0;
+
+        ctx.save();
+        ctx.font = '900 38px "Segoe UI", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        
+        let x = canvas.width / 2;
+        let y = canvas.height / 2;
+
+        ctx.fillStyle = `rgba(0, 0, 0, ${bannerAlpha * 0.85})`;
+        ctx.fillText(bannerText, x + 4, y + 4);
+
+        let textColor = bannerText.includes("PLAYER") ? '#00ff66' : '#ff3366';
+        ctx.fillStyle = textColor;
+        ctx.globalAlpha = Math.min(bannerAlpha, 1);
+        ctx.fillText(bannerText, x, y);
+
+        ctx.restore();
+    }
+}
+
+function draw() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    drawTable();
+    
+    balls.filter(b => !b.sinking).forEach(b => b.draw());
+    balls.filter(b => b.sinking).forEach(b => b.draw());
+
+    if (aiming && gameState === 'PLAYER_AIMING') {
+        ctx.strokeStyle = '#00ff66';
+        ctx.lineWidth = 3;
+        ctx.setLineDash([5, 5]);
+        ctx.beginPath();
+        ctx.moveTo(playerCue.x, playerCue.y);
+        let dx = playerCue.x - aimTarget.x;
+        let dy = playerCue.y - aimTarget.y;
+        
+        ctx.lineTo(playerCue.x + dx * 0.85, playerCue.y + dy * 0.85);
+        ctx.stroke();
+        ctx.setLineDash([]);
+    }
+
+    drawTurnBanner3D();
+}
+
+function loop() {
+    updateGame();
+    draw();
+    requestAnimationFrame(loop);
+}
+
+initBalls();
+loop();
+</script>
+
+</body>
+</html>
